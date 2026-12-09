@@ -8,6 +8,7 @@ const path = require('path')
 module.exports = {
   trailingSlash: true,
   reactStrictMode: false,
+  staticPageGenerationTimeout: 180,
   distDir: process.env.NODE_ENV === 'development' ? '.next-dev' : '.next',
   
   webpack: config => {
