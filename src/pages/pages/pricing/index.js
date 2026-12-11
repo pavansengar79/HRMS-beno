@@ -27,6 +27,7 @@ import MuiCardContent from '@mui/material/CardContent'
 import Switch from '@mui/material/Switch'
 import FormControlLabel from '@mui/material/FormControlLabel'
 import MuiCardHeader from '@mui/material/CardHeader'
+import TextField from '@mui/material/TextField'
 
 // ** Redux
 import { useSelector } from 'react-redux'
@@ -190,13 +191,13 @@ const CurrentPlanBanner = ({ planInfo, loading }) => {
 }
 
 // Single plan card
-const PlanCardItem = ({ plan, billing, isCurrentPlan, onSelect, selected }) => {
+const PlanCardItem = ({ plan, billing, isCurrentPlan, onSelect, selected, disabled }) => {
   const theme = useTheme()
   const price   = billing === 'annually' ? plan.perMonth : plan.monthly
   const isCustom = !plan.monthly && !plan.annual
 
   return (
-    <PlanCard selected={selected} current={isCurrentPlan} onClick={() => !isCurrentPlan && onSelect(plan)}>
+    <PlanCard selected={selected} current={isCurrentPlan} onClick={() => !isCurrentPlan && !disabled && onSelect(plan)}>
       {plan.popular && !isCurrentPlan && (
         <Box sx={{ position: 'absolute', top: -1, left: '50%', transform: 'translateX(-50%)', zIndex: 1 }}>
           <Chip
@@ -286,17 +287,12 @@ const PlanCardItem = ({ plan, billing, isCurrentPlan, onSelect, selected }) => {
               startIcon={<Icon icon='tabler:check' />}>
               Active plan
             </Button>
-          ) : isCustom ? (
-            <Button fullWidth variant='contained' color='primary'
-              onClick={() => onSelect(plan)}
-              startIcon={<Icon icon='tabler:phone' />}>
-              Contact sales
-            </Button>
           ) : (
             <Button fullWidth variant={plan.popular ? 'contained' : 'outlined'} color='primary'
+              disabled={disabled}
               onClick={() => onSelect(plan)}
               endIcon={<Icon icon='tabler:arrow-right' />}>
-              Upgrade to {plan.title}
+              {isCustom ? `Request ${plan.title}` : `Switch to ${plan.title}`}
             </Button>
           )}
         </Box>
@@ -306,7 +302,7 @@ const PlanCardItem = ({ plan, billing, isCurrentPlan, onSelect, selected }) => {
 }
 
 // Upgrade confirmation dialog
-const UpgradeDialog = ({ open, plan, billing, currentPlan, onClose, onConfirm, loading }) => {
+const UpgradeDialog = ({ open, plan, billing, currentPlan, onClose, onConfirm, loading, reason, onReasonChange }) => {
   if (!plan) return null
   const isCustom = !plan.monthly && !plan.annual
   const price    = billing === 'annually' ? plan.perMonth : plan.monthly
@@ -315,7 +311,7 @@ const UpgradeDialog = ({ open, plan, billing, currentPlan, onClose, onConfirm, l
     <Dialog open={open} onClose={!loading ? onClose : undefined} maxWidth='xs' fullWidth>
       <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
         <Icon icon='tabler:arrows-exchange' />
-        Upgrade plan
+        Request plan change
       </DialogTitle>
       <DialogContent>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -331,7 +327,7 @@ const UpgradeDialog = ({ open, plan, billing, currentPlan, onClose, onConfirm, l
           <Box sx={{ p: 3, borderRadius: 1,
             bgcolor: theme => alpha(theme.palette.primary.main, 0.08),
             border: theme => `1px solid ${alpha(theme.palette.primary.main, 0.25)}` }}>
-            <Typography variant='caption' color='text.secondary'>Upgrading to</Typography>
+            <Typography variant='caption' color='text.secondary'>Change to</Typography>
             <Typography fontWeight={700} color='primary.main' fontSize='1.1rem'>{plan.title}</Typography>
             {!isCustom && (
               <Typography variant='body2' color='text.secondary' sx={{ mt: 0.5 }}>
@@ -339,22 +335,26 @@ const UpgradeDialog = ({ open, plan, billing, currentPlan, onClose, onConfirm, l
               </Typography>
             )}
           </Box>
-          {isCustom ? (
-            <Alert severity='info'>
-              Our team will contact you with a custom quote within 24 hours.
-            </Alert>
-          ) : (
-            <Alert severity='warning' icon={<Icon icon='tabler:info-circle' />}>
-              Your upgrade takes effect immediately. You will be charged the pro-rated difference for the remaining billing period.
-            </Alert>
-          )}
+          <TextField
+            label='Reason (optional)'
+            size='small'
+            multiline
+            minRows={2}
+            value={reason}
+            onChange={e => onReasonChange(e.target.value.slice(0, 500))}
+            disabled={loading}
+          />
+          <Alert severity='info' icon={<Icon icon='tabler:info-circle' />}>
+            Your request goes to our team for approval. The new plan is applied as soon as it is approved — you will see the new menus after you sign in again.
+            {isCustom ? ' Our team will also contact you about pricing.' : ''}
+          </Alert>
         </Box>
       </DialogContent>
       <DialogActions sx={{ px: 5, pb: 4 }}>
         <Button variant='outlined' color='secondary' onClick={onClose} disabled={loading}>Cancel</Button>
         <Button variant='contained' onClick={onConfirm} disabled={loading}
           startIcon={loading ? <CircularProgress size={16} color='inherit' /> : <Icon icon='tabler:check' />}>
-          {loading ? 'Processing...' : isCustom ? 'Request quote' : 'Confirm upgrade'}
+          {loading ? 'Sending...' : 'Send request'}
         </Button>
       </DialogActions>
     </Dialog>
@@ -367,7 +367,7 @@ const PricingPage = () => {
   const router = useRouter()
 
   // Auth state — read role slug
-  const roleSlug  = useSelector(state => state.auth?.user?.role?.slug || state.auth?.userData?.role?.slug || '')
+  const roleSlug  = useSelector(state => state.auth?.roleSlug || state.auth?.user?.role?.slug || state.auth?.userData?.role?.slug || '')
   const authUser  = useSelector(state => state.auth?.user || state.auth?.userData)
 
   // Component state
@@ -380,6 +380,9 @@ const PricingPage = () => {
   const [dialogOpen, setDialogOpen]     = useState(false)
   const [upgrading, setUpgrading]       = useState(false)
   const [error, setError]               = useState('')
+  const [reason, setReason]             = useState('')
+  const [planRequests, setPlanRequests] = useState([])       // this org's plan change requests, newest first
+  const [cancelling, setCancelling]     = useState(false)
 
   // ── 1. Fetch all public plans ─────────────────────────────────────────────
   const loadPlans = useCallback(async () => {
@@ -434,8 +437,8 @@ const PricingPage = () => {
       let planData = null
 
       try {
-        // Attempt org-level plan endpoint
-        const res = await axiosRequest.get('/api/v1/organisation/plan')
+        // Current subscription of the logged-in user's organisation
+        const res = await axiosRequest.get('/api/v1/subscriptions/current')
         planData  = res?.data || res
       } catch {
         // Not available — read from dashboard response
@@ -468,8 +471,25 @@ const PricingPage = () => {
     }
   }, [roleSlug])
 
-  useEffect(() => { loadPlans() },      [loadPlans])
-  useEffect(() => { loadCurrentPlan() }, [loadCurrentPlan])
+  // ── 2b. Load this org's plan change requests (Org Admin only) ──────────
+  const loadPlanRequests = useCallback(async () => {
+    if (roleSlug !== 'org_admin') return
+    try {
+      const res  = await axiosRequest.get('/api/v1/subscriptions/plan-change/my-requests')
+      const list = res?.data || res
+      setPlanRequests(Array.isArray(list) ? list : [])
+    } catch (err) {
+      console.warn('Could not load plan change requests:', err)
+    }
+  }, [roleSlug])
+
+  useEffect(() => { loadPlans() },        [loadPlans])
+  useEffect(() => { loadCurrentPlan() },  [loadCurrentPlan])
+  useEffect(() => { loadPlanRequests() }, [loadPlanRequests])
+
+  const pendingRequest = planRequests.find(r => r.status === 'Pending') || null
+  const latestRequest  = planRequests[0] || null
+  const canRequest     = roleSlug === 'org_admin' && !pendingRequest
 
   // ── 3. Handle plan selection ──────────────────────────────────────────────
   const handleSelectPlan = (plan) => {
@@ -477,38 +497,40 @@ const PricingPage = () => {
     setDialogOpen(true)
   }
 
-  // ── 4. Confirm upgrade ────────────────────────────────────────────────────
+  // ── 4. Send plan change request (Super Admin approves it) ──────────────
   const handleConfirmUpgrade = async () => {
     if (!selectedPlan) return
     setUpgrading(true)
     try {
-      const isCustom = !selectedPlan.monthly && !selectedPlan.annual
-
-      if (isCustom) {
-        // Enterprise — just send a contact request
-        await axiosRequest.post('/api/v1/plans/contact-sales', {
-          planId:      selectedPlan._id,
-          billingCycle: billing === 'annually' ? 'annual' : 'monthly',
-          userId:      authUser?._id,
-        })
-        toast.success('Our team will contact you within 24 hours!')
-      } else {
-        // Upgrade via subscription API
-        await axiosRequest.post('/api/v1/subscriptions/upgrade', {
-          planId:       selectedPlan._id,
-          billingCycle: billing === 'annually' ? 'annual' : 'monthly',
-        })
-        toast.success(`Successfully upgraded to ${selectedPlan.title}!`)
-
-        // Refresh current plan state
-        await loadCurrentPlan()
-      }
+      await axiosRequest.post('/api/v1/subscriptions/plan-change/request', {
+        planId:       selectedPlan._id,
+        billingCycle: billing === 'annually' ? 'annual' : 'monthly',
+        reason:       reason.trim(),
+      })
+      toast.success(`Request to change to ${selectedPlan.title} sent for approval`)
       setDialogOpen(false)
       setSelectedPlan(null)
+      setReason('')
+      await loadPlanRequests()
     } catch (err) {
-      toast.error(typeof err === 'string' ? err : err?.message || 'Upgrade failed. Please try again.')
+      // The API error (for example "You have 60 active employees; ...") is shown by the global error handler
+      console.warn('Plan change request failed:', err)
     } finally {
       setUpgrading(false)
+    }
+  }
+
+  const handleCancelRequest = async () => {
+    if (!pendingRequest) return
+    setCancelling(true)
+    try {
+      await axiosRequest.patch(`/api/v1/subscriptions/plan-change/my-requests/${pendingRequest._id}/cancel`)
+      toast.success('Request cancelled')
+      await loadPlanRequests()
+    } catch (err) {
+      console.warn('Cancel failed:', err)
+    } finally {
+      setCancelling(false)
     }
   }
 
@@ -516,6 +538,7 @@ const PricingPage = () => {
     if (upgrading) return
     setDialogOpen(false)
     setSelectedPlan(null)
+    setReason('')
   }
 
   const isCurrentPlan = (plan) =>
@@ -542,6 +565,27 @@ const PricingPage = () => {
       {/* ── Trial Extension Section (Org Admin Only) ── */}
       {roleSlug === 'org_admin' && (
         <TrialExtensionSection currentPlan={currentPlan} orgAdmin={true} />
+      )}
+
+      {/* ── Plan change request status (Org Admin only) ── */}
+      {roleSlug === 'org_admin' && pendingRequest && (
+        <Alert severity='info' sx={{ mb: 6 }} icon={<Icon icon='tabler:clock' />}
+          action={
+            <Button color='inherit' size='small' onClick={handleCancelRequest} disabled={cancelling}>
+              {cancelling ? 'Cancelling...' : 'Cancel request'}
+            </Button>
+          }>
+          <AlertTitle>Plan change pending approval</AlertTitle>
+          Your request to change from {pendingRequest.current_plan_name || 'your current plan'} to{' '}
+          <strong>{pendingRequest.requested_plan_name}</strong> is waiting for approval.
+        </Alert>
+      )}
+      {roleSlug === 'org_admin' && !pendingRequest && latestRequest?.status === 'Rejected' && (
+        <Alert severity='warning' sx={{ mb: 6 }}>
+          <AlertTitle>Plan change request rejected</AlertTitle>
+          Your request to change to <strong>{latestRequest.requested_plan_name}</strong> was not approved
+          {latestRequest.review_note ? `: ${latestRequest.review_note}` : '.'}
+        </Alert>
       )}
 
       {/* ── Error state ── */}
@@ -591,6 +635,7 @@ const PricingPage = () => {
                 isCurrentPlan={isCurrentPlan(plan)}
                 selected={selectedPlan?._id === plan._id}
                 onSelect={handleSelectPlan}
+                disabled={!canRequest}
               />
             </Grid>
           ))}
@@ -607,7 +652,7 @@ const PricingPage = () => {
             ['How does the trial work?',
              '14-day free trial with full access to all features in your selected plan. No charge until the trial ends.'],
             ['Can I change plans anytime?',
-             'Yes. Upgrades take effect immediately with pro-rated billing. Downgrades apply at the next billing cycle.'],
+             'Yes. Send a request from this page. Once our team approves it, the new plan is applied immediately. A downgrade is only possible if your employees and companies fit the smaller plan.'],
             ['What payment methods are accepted?',
              'We accept Visa, Mastercard, Amex, and RuPay. UPI and bank transfers available for Enterprise.'],
             ['What happens if I exceed seat limits?',
@@ -636,6 +681,8 @@ const PricingPage = () => {
         onClose={handleCloseDialog}
         onConfirm={handleConfirmUpgrade}
         loading={upgrading}
+        reason={reason}
+        onReasonChange={setReason}
       />
     </Box>
   )
