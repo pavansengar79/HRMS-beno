@@ -60,6 +60,7 @@ const ADMIN_ROLES = ['org_admin', 'company_admin', 'unit_admin', 'SUPER_ADMIN', 
 const buildOrgNav = (companies, permissions = [], roleSlug) => {
   const has = slug => permissions.includes(slug)
   const isAdmin = ADMIN_ROLES.includes(roleSlug)
+  const hasCrm = has('crm.ai.use') || has('crm.files.create')
   
   return stamp([
     { title: 'Dashboard',        icon: 'tabler:layout-dashboard',    path: '/dashboards/analytics' },
@@ -76,6 +77,8 @@ const buildOrgNav = (companies, permissions = [], roleSlug) => {
         }))
       : []
     ),
+    // CRM module - only when the plan includes CRM (login returns crm.* permissions)
+    ...(hasCrm ? [{ sectionTitle: 'CRM' }, { title: 'CRM Home', icon: 'tabler:briefcase', path: '/crm' }] : []),
     // { sectionTitle: 'INSIGHTS' },
     // { title: 'Reports & Analytics', icon: 'tabler:chart-bar',        path: '/charts/recharts' },
     { sectionTitle: 'ADMINISTRATION' },
@@ -88,6 +91,7 @@ const buildOrgNav = (companies, permissions = [], roleSlug) => {
     // Essentials - ONLY for org_admin (organization-wide PAN, timezone, currency)
     ...(roleSlug === 'org_admin' ? [{ title: 'Essentials', icon: 'tabler:settings-2', path: '/admin/system-config/essentials' }] : []),
     ...(roleSlug === 'org_admin' ? [{ title: 'Subscription', icon: 'tabler:credit-card', path: '/pages/pricing' }] : []),
+    ...(roleSlug === 'org_admin' && hasCrm ? [{ title: 'AI Integration', icon: 'tabler:robot', path: '/settings/ai-integration' }] : []),
     { title: 'General Features', icon: 'tabler:adjustments',         path: '/admin/general-features' },
   ])
 }
