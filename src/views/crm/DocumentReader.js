@@ -121,7 +121,15 @@ const DocumentReader = ({ defaultDocType = '', onConfirm, confirmLabel = 'Use th
   const confirm = () => {
     if (!result) return
     const cleaned = Object.fromEntries(Object.entries(values).filter(([, v]) => String(v).trim() !== ''))
-    if (onConfirm) onConfirm({ doc_type: result.doc_type, values: cleaned, fields: result.fields, file })
+    const type = docTypes.find(t => t.key === result.doc_type)
+    if (onConfirm) onConfirm({
+      doc_type: result.doc_type,
+      doc_type_label: result.doc_type_label || type?.label || '',
+      category: result.category || type?.category || '',
+      values: cleaned,
+      fields: result.fields,
+      file
+    })
   }
 
   const aiOn = aiStatus?.ai_enabled === true
