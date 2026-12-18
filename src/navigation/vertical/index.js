@@ -60,7 +60,7 @@ const ADMIN_ROLES = ['org_admin', 'company_admin', 'unit_admin', 'SUPER_ADMIN', 
 const buildOrgNav = (companies, permissions = [], roleSlug) => {
   const has = slug => permissions.includes(slug)
   const isAdmin = ADMIN_ROLES.includes(roleSlug)
-  const hasCrm = has('crm.ai.use') || has('crm.files.create')
+  const hasCrm = has('crm.profile.read') || has('crm.ai.use') || has('crm.files.create')
   
   return stamp([
     { title: 'Dashboard',        icon: 'tabler:layout-dashboard',    path: '/dashboards/analytics' },

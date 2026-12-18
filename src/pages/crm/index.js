@@ -1,11 +1,11 @@
 // src/pages/crm/index.js
 //
-// CRM module home (Phase 0): AI status and a document reader to try
-// automatic form filling. Seller profile, Doc Library and the other
-// screens are added here in the next phases.
+// CRM module home: one seller profile per company, documents expiring
+// soon across all profiles, and the AI auto-fill status.
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/router'
 import { useSelector } from 'react-redux'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
@@ -14,33 +14,72 @@ import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
 import CardHeader from '@mui/material/CardHeader'
 import Chip from '@mui/material/Chip'
+import CircularProgress from '@mui/material/CircularProgress'
 import Grid from '@mui/material/Grid'
+import Table from '@mui/material/Table'
+import TableBody from '@mui/material/TableBody'
+import TableCell from '@mui/material/TableCell'
+import TableHead from '@mui/material/TableHead'
+import TableRow from '@mui/material/TableRow'
 import Typography from '@mui/material/Typography'
 import toast from 'react-hot-toast'
 import Icon from 'src/@core/components/icon'
 import axiosRequest from 'src/utils/AxiosInterceptor'
-import DocumentReader from 'src/views/crm/DocumentReader'
+import usePermission from 'src/hooks/usePermission'
+import { StatusChip, fmtDate } from 'src/views/crm/crmShared'
 
 const NEXT_UP = [
-  { icon: 'tabler:id-badge-2', title: 'Seller profile', text: 'Identity, tax, licences, bank and EMD details' },
-  { icon: 'tabler:files', title: 'Doc Library', text: 'All bid documents with expiry alerts' },
   { icon: 'tabler:list-details', title: 'Catalogue', text: 'Services and products you offer' },
   { icon: 'tabler:building-community', title: 'Customers & contracts', text: 'Clients, work orders and experience' },
   { icon: 'tabler:users', title: 'Inventory', text: 'Manpower and product stock' }
 ]
 
+const STATUS_COLOR = { Draft: 'default', Active: 'success', Suspended: 'error' }
+
 const CRMHome = () => {
+  const router = useRouter()
+  const { can } = usePermission()
   const roleSlug = useSelector(state => state.auth?.roleSlug || '')
   const [status, setStatus] = useState(null)
   const [blocked, setBlocked] = useState(null)
-  const [lastRead, setLastRead] = useState(null)
+  const [companies, setCompanies] = useState(null)
+  const [expiring, setExpiring] = useState(null)
+  const [creating, setCreating] = useState(null)
+
+  const canRead = can('crm.profile.read')
+  const canDocs = can('crm.documents.read')
+
+  const load = useCallback(() => {
+    if (canRead) {
+      axiosRequest.get('/api/v1/crm/companies').then(res => setCompanies(res?.data || [])).catch(() => setCompanies([]))
+    }
+    if (canDocs) {
+      axiosRequest.get('/api/v1/crm/documents/expiring', { params: { days: 30 } }).then(res => setExpiring(res?.data || [])).catch(() => setExpiring([]))
+    }
+  }, [canRead, canDocs])
 
   useEffect(() => {
     axiosRequest
       .get('/api/v1/crm/ai/status')
-      .then(res => setStatus(res?.data || null))
-      .catch(err => setBlocked(err?.response?.data?.message || 'The CRM module is not available for your account.'))
-  }, [])
+      .then(res => {
+        setStatus(res?.data || null)
+        load()
+      })
+      .catch(err => setBlocked(typeof err === 'string' ? err : err?.message || 'The CRM module is not available for your account.'))
+  }, [load])
+
+  const createProfile = async company => {
+    setCreating(company.company_id)
+    try {
+      const res = await axiosRequest.post('/api/v1/crm/profiles', { company_id: company.company_id })
+      toast.success(res?.message || 'Profile created')
+      router.push(`/crm/profile/${res.data._id}?tab=details`)
+    } catch (err) {
+      // shown by the global error handler
+    } finally {
+      setCreating(null)
+    }
+  }
 
   if (blocked) {
     return (
@@ -71,32 +110,113 @@ const CRMHome = () => {
         </Box>
       </Grid>
 
-      <Grid item xs={12} md={8}>
+      <Grid item xs={12} lg={8}>
         <Card>
-          <CardHeader title='Read a document' subheader='Upload a GST certificate, PAN, incorporation certificate, work order… and check the values it finds.' />
-          <CardContent>
-            <DocumentReader
-              confirmLabel='Keep these values'
-              onConfirm={data => {
-                setLastRead(data)
-                toast.success('Values ready. Saving them to your seller profile comes in the next update.')
-              }}
-            />
-          </CardContent>
-        </Card>
-        {lastRead && (
-          <Card sx={{ mt: 6 }}>
-            <CardHeader title='Last reviewed values' subheader={lastRead.doc_type} />
+          <CardHeader title='Seller profiles' subheader='One profile per company — identity, registrations, turnover, contacts and documents' />
+          {!canRead ? (
+            <CardContent><Alert severity='info'>You do not have access to seller profiles. Ask your admin for the “View Seller Profile” permission.</Alert></CardContent>
+          ) : companies === null ? (
+            <CardContent sx={{ textAlign: 'center' }}><CircularProgress /></CardContent>
+          ) : companies.length === 0 ? (
             <CardContent>
-              {Object.entries(lastRead.values).map(([k, v]) => (
-                <Typography key={k} variant='body2'><strong>{k}</strong>: {v}</Typography>
-              ))}
+              <Alert severity='info' action={can('company.create') ? <Button component={Link} href='/company' color='inherit' size='small'>Add company</Button> : null}>
+                Add a company first. Each company gets its own seller profile.
+              </Alert>
             </CardContent>
-          </Card>
-        )}
+          ) : (
+            <Box sx={{ overflowX: 'auto' }}>
+              <Table>
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Company</TableCell>
+                    <TableCell>Profile</TableCell>
+                    <TableCell align='right'>Action</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {companies.map(c => (
+                    <TableRow key={c.company_id} hover>
+                      <TableCell>
+                        <Typography sx={{ fontWeight: 500 }}>{c.company_name}</Typography>
+                        <Typography variant='caption' color='text.secondary'>{c.company_code}</Typography>
+                      </TableCell>
+                      <TableCell>
+                        {c.profile?._id ? (
+                          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <Chip size='small' variant='outlined' label={c.profile.profile_code} />
+                            <Chip size='small' color={STATUS_COLOR[c.profile.profile_status] || 'default'} label={c.profile.profile_status} />
+                            {c.profile.record_status === 'Archived' && <Chip size='small' color='error' label='Archived' />}
+                          </Box>
+                        ) : c.profile?.hidden ? (
+                          <Typography variant='body2' color='text.secondary'>Profile exists (not shared with you)</Typography>
+                        ) : (
+                          <Typography variant='body2' color='text.secondary'>Not created yet</Typography>
+                        )}
+                      </TableCell>
+                      <TableCell align='right'>
+                        {c.profile?._id ? (
+                          <Button size='small' variant='outlined' component={Link} href={`/crm/profile/${c.profile._id}`} endIcon={<Icon icon='tabler:chevron-right' />}>
+                            Open
+                          </Button>
+                        ) : !c.profile && can('crm.profile.create') ? (
+                          <Button
+                            size='small'
+                            variant='contained'
+                            disabled={creating === c.company_id}
+                            onClick={() => createProfile(c)}
+                            startIcon={creating === c.company_id ? <CircularProgress size={14} color='inherit' /> : <Icon icon='tabler:plus' />}
+                          >
+                            Create profile
+                          </Button>
+                        ) : null}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Box>
+          )}
+        </Card>
       </Grid>
 
-      <Grid item xs={12} md={4}>
+      <Grid item xs={12} lg={4}>
+        <Card sx={{ mb: 6 }}>
+          <CardHeader
+            title='Expiring documents'
+            subheader='Next 30 days and already expired'
+            avatar={<Icon icon='tabler:calendar-exclamation' fontSize='1.5rem' />}
+          />
+          <CardContent sx={{ pt: 0 }}>
+            {!canDocs ? (
+              <Typography variant='body2' color='text.secondary'>You do not have access to the Doc Library.</Typography>
+            ) : expiring === null ? (
+              <CircularProgress size={22} />
+            ) : expiring.length === 0 ? (
+              <Alert severity='success' icon={<Icon icon='tabler:circle-check' />}>Nothing expires in the next 30 days.</Alert>
+            ) : (
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                {expiring.slice(0, 8).map(d => (
+                  <Box
+                    key={d._id}
+                    component={Link}
+                    href={`/crm/profile/${d.seller_profile_id}?tab=documents`}
+                    sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, textDecoration: 'none', color: 'inherit' }}
+                  >
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography variant='body2' sx={{ fontWeight: 500 }} noWrap>{d.document}</Typography>
+                      <Typography variant='caption' color='text.secondary' noWrap display='block'>
+                        {d.legal_name} · {fmtDate(d.valid_till)}
+                      </Typography>
+                    </Box>
+                    <Box sx={{ flexShrink: 0 }}><StatusChip status={d.validity_status} days={d.days_to_expiry} /></Box>
+                  </Box>
+                ))}
+                {expiring.length > 8 && <Typography variant='caption' color='text.secondary'>and {expiring.length - 8} more</Typography>}
+              </Box>
+            )}
+          </CardContent>
+        </Card>
+
         <Card>
           <CardHeader title='Coming next' />
           <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
