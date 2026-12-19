@@ -37,13 +37,14 @@ import Icon from 'src/@core/components/icon'
 import axiosRequest from 'src/utils/AxiosInterceptor'
 import DocumentReader from './DocumentReader'
 import ApplyReview from './ApplyReview'
+import WorkOrderReview, { WORK_ORDER_TYPES } from './WorkOrderReview'
 import { StatusChip, fmtDate, toDateInput, uploadCrmFile } from './crmShared'
 
 const MAX_MB = 10
 const emptyDoc = { category: '', document: '', reference_no: '', financial_year: '', issue_date: '', valid_till: '', remarks: '', checklist_key: null }
 
 // ── Add / edit a document by hand ───────────────────────────
-const DocumentDialog = ({ open, profileId, initial, lists, onClose, onSaved }) => {
+export const DocumentDialog = ({ open, profileId, initial, lists, onClose, onSaved, contractId }) => {
   const editing = Boolean(initial?._id)
   const inputRef = useRef(null)
   const [doc, setDoc] = useState(emptyDoc)
@@ -87,6 +88,7 @@ const DocumentDialog = ({ open, profileId, initial, lists, onClose, onSaved }) =
         remarks: doc.remarks
       }
       if (!editing) body.checklist_key = doc.checklist_key || undefined
+      if (!editing && contractId) body.contract_id = contractId
       if (file) body.file = await uploadCrmFile(axiosRequest, file)
       if (reason.trim()) body.change_reason = reason.trim()
       const res = editing
@@ -103,7 +105,7 @@ const DocumentDialog = ({ open, profileId, initial, lists, onClose, onSaved }) =
 
   return (
     <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth='md' fullWidth>
-      <DialogTitle>{editing ? `Edit ${initial.doc_code}` : 'Add document'}</DialogTitle>
+      <DialogTitle>{editing ? `Edit ${initial.doc_code}` : contractId ? 'Add document to this contract' : 'Add document'}</DialogTitle>
       <DialogContent>
         <Grid container spacing={3} sx={{ pt: 2 }}>
           <Grid item xs={12} sm={5}>
@@ -268,7 +270,7 @@ const DocLibrary = ({ profile, lists = {}, canCreate, canUpdate, canUpdateProfil
                       <TableRow key={d._id} hover sx={d.record_status === 'Archived' ? { opacity: 0.55 } : undefined}>
                         <TableCell>
                           <Typography variant='body2' sx={{ fontWeight: 500 }}>{d.document}</Typography>
-                          <Typography variant='caption' color='text.secondary'>{d.doc_code} · {d.category}{d.record_status === 'Archived' ? ' · archived' : ''}</Typography>
+                          <Typography variant='caption' color='text.secondary'>{d.doc_code} · {d.category}{d.contract_code ? ` · ${d.contract_code}` : ''}{d.record_status === 'Archived' ? ' · archived' : ''}</Typography>
                         </TableCell>
                         <TableCell>{d.reference_no || '—'}</TableCell>
                         <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(d.valid_till)}</TableCell>
@@ -359,7 +361,15 @@ const DocLibrary = ({ profile, lists = {}, canCreate, canUpdate, canUpdateProfil
           <IconButton aria-label='Close' onClick={() => setAiOpen(false)}><Icon icon='tabler:x' /></IconButton>
         </DialogTitle>
         <DialogContent>
-          {read ? (
+          {read && WORK_ORDER_TYPES.includes(read.doc_type) ? (
+            <WorkOrderReview
+              profile={profile}
+              read={read}
+              lists={lists}
+              onBack={() => setRead(null)}
+              onSaved={() => { setAiOpen(false); setRead(null); load(); onProfileChanged?.() }}
+            />
+          ) : read ? (
             <ApplyReview
               profile={profile}
               read={read}

@@ -30,13 +30,19 @@ import ProfileForm from 'src/views/crm/ProfileForm'
 import { TurnoverCard, ContactsCard } from 'src/views/crm/TurnoverContacts'
 import DocLibrary from 'src/views/crm/DocLibrary'
 import { AccessCard, HistoryCard } from 'src/views/crm/AccessHistory'
-import { fmtINR } from 'src/views/crm/crmShared'
+import RecordsTab from 'src/views/crm/RecordsTab'
+import ContractDetail from 'src/views/crm/ContractDetail'
+import { WorkOrderReaderDialog } from 'src/views/crm/WorkOrderReview'
+import { fmtINR, fmtDate } from 'src/views/crm/crmShared'
 
 const TABS = [
   { value: 'overview', label: 'Overview', icon: 'tabler:layout-dashboard' },
   { value: 'details', label: 'Company details', icon: 'tabler:id-badge-2' },
   { value: 'finance', label: 'Turnover & contacts', icon: 'tabler:report-money' },
   { value: 'documents', label: 'Doc Library', icon: 'tabler:files' },
+  { value: 'catalogue', label: 'Catalogue', icon: 'tabler:list-details' },
+  { value: 'customers', label: 'Customers', icon: 'tabler:building-community' },
+  { value: 'contracts', label: 'Contracts', icon: 'tabler:file-certificate' },
   { value: 'history', label: 'History', icon: 'tabler:history' }
 ]
 
@@ -62,6 +68,9 @@ const SellerProfilePage = () => {
   const [error, setError] = useState(null)
   const [tab, setTab] = useState('overview')
   const [statusSaving, setStatusSaving] = useState(false)
+  const [openContract, setOpenContract] = useState(null)
+  const [readingWorkOrder, setReadingWorkOrder] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
 
   const load = useCallback(async () => {
     if (!id) return
@@ -105,6 +114,8 @@ const SellerProfilePage = () => {
   const canManage = canEdit && (ADMIN_ROLES.includes(roleSlug) || isOwner)
   const s = profile.summary || {}
   const r = profile.document_readiness || {}
+  const ex = profile.experience || {}
+  const refresh = () => { setReloadKey(k => k + 1); load() }
 
   const setStatus = async value => {
     setStatusSaving(true)
@@ -222,6 +233,49 @@ const SellerProfilePage = () => {
               </Box>
             </Grid>
           )}
+          {can('crm.contracts.read') && (
+            <Grid item xs={12}>
+              <Card>
+                <CardContent>
+                  <Box sx={{ display: 'flex', alignItems: 'center', mb: 4 }}>
+                    <Typography variant='h6' sx={{ flex: 1 }}>Experience</Typography>
+                    <Button size='small' onClick={() => changeTab('contracts')} endIcon={<Icon icon='tabler:chevron-right' />}>Contracts</Button>
+                  </Box>
+                  {!ex.total_contracts ? (
+                    <Alert severity='info'>No contracts yet. Add them in the Contracts tab, or read a work order with AI.</Alert>
+                  ) : (
+                    <Grid container spacing={6}>
+                      <Grid item xs={6} md={2}><Stat label='Total contracts' value={ex.total_contracts} sub={`${ex.completed_contracts} completed · ${ex.running_contracts} running`} /></Grid>
+                      <Grid item xs={6} md={2}><Stat label='Years of experience' value={ex.years_of_experience} sub={ex.first_contract_year ? `since ${ex.first_contract_year}` : ''} /></Grid>
+                      <Grid item xs={6} md={2}><Stat label='12+ month contracts' value={ex.contracts_12_months_plus} /></Grid>
+                      <Grid item xs={6} md={2}><Stat label='Total value' value={fmtINR(ex.total_contract_value_inr)} sub={`Completed ${fmtINR(ex.completed_contract_value_inr)}`} /></Grid>
+                      <Grid item xs={12} md={4}>
+                        <Typography variant='body2' color='text.secondary'>By category</Typography>
+                        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 1 }}>
+                          {Object.entries(ex.contracts_by_category || {}).map(([k, n]) => <Chip key={k} size='small' label={`${k}: ${n}`} />)}
+                        </Box>
+                      </Grid>
+                      {ex.largest_last_7_years?.length > 0 && (
+                        <Grid item xs={12}>
+                          <Typography variant='body2' color='text.secondary' sx={{ mb: 1 }}>Largest contracts in the last 7 years</Typography>
+                          <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
+                            {ex.largest_last_7_years.map(c => (
+                              <Chip
+                                key={c._id}
+                                variant='outlined'
+                                onClick={() => setOpenContract(c._id)}
+                                label={`${c.contract_code} · ${fmtINR(c.contract_value_inr)} · ${fmtDate(c.start_date)}`}
+                              />
+                            ))}
+                          </Box>
+                        </Grid>
+                      )}
+                    </Grid>
+                  )}
+                </CardContent>
+              </Card>
+            </Grid>
+          )}
           <Grid item xs={12}>
             <AccessCard record={profile} endpoint={`/api/v1/crm/profiles/${profile._id}`} canManage={canManage} onSaved={setProfile} />
           </Grid>
@@ -257,6 +311,43 @@ const SellerProfilePage = () => {
           />
         </Grid>
       )}
+
+      {['catalogue', 'customers', 'contracts'].includes(tab) && (
+        <Grid item xs={12}>
+          <RecordsTab
+            key={tab}
+            kind={tab}
+            profile={profile}
+            lists={lists}
+            can={can}
+            readOnly={archived}
+            reloadKey={reloadKey}
+            onChanged={load}
+            onOpen={tab === 'contracts' ? row => setOpenContract(row._id) : undefined}
+            extraActions={tab === 'contracts' && !archived && can('crm.contracts.create') && can('crm.documents.create') ? (
+              <Button variant='outlined' startIcon={<Icon icon='tabler:wand' />} onClick={() => setReadingWorkOrder(true)}>
+                Read a work order
+              </Button>
+            ) : null}
+          />
+        </Grid>
+      )}
+
+      <ContractDetail
+        contractId={openContract}
+        profileId={profile._id}
+        lists={lists}
+        canAddDocument={can('crm.documents.create') && !archived}
+        onClose={() => setOpenContract(null)}
+        onChanged={refresh}
+      />
+      <WorkOrderReaderDialog
+        open={readingWorkOrder}
+        profile={profile}
+        lists={lists}
+        onClose={() => setReadingWorkOrder(false)}
+        onSaved={refresh}
+      />
 
       {tab === 'history' && (
         <Grid item xs={12}>
